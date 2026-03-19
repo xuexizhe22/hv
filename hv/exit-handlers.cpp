@@ -406,7 +406,7 @@ void emulate_mov_to_cr4(vcpu* const cpu, uint64_t const gpr) {
     desc.vpid           = guest_vpid;
     vmx_invvpid(invvpid_single_context, desc);
   }
-  
+
   HV_LOG_VERBOSE("Writing %p to CR4.", new_cr4.flags);
 
   vmx_vmwrite(VMCS_CTRL_CR4_READ_SHADOW, new_cr4.flags);
@@ -519,7 +519,7 @@ void handle_nmi_window(vcpu* const cpu) {
     ctrl.nmi_window_exiting = 0;
     write_ctrl_proc_based(ctrl);
   }
-  
+
   // there is the possibility that a host NMI occurred right before we
   // disabled NMI-window exiting. make sure to re-enable it if this is the case.
   if (cpu->queued_nmis > 0) {
@@ -631,11 +631,23 @@ void handle_ept_violation(vcpu* const cpu) {
     return;
   }
 
+  auto const guest_rip = vmx_vmread(VMCS_GUEST_RIP);
+
   if (qualification.execute_access) {
-    pte->read_access       = 0;
-    pte->write_access      = 0;
-    pte->execute_access    = 1;
-    pte->page_frame_number = hook->exec_pfn;
+    pte->read_access    = 0;
+    pte->write_access   = 0;
+    pte->execute_access = 1;
+
+    if (guest_rip == hook->target_rip) {
+      pte->page_frame_number = hook->exec_pfn;
+    } else {
+      pte->page_frame_number = hook->orig_pfn;
+    }
+
+    cpu->ept.hook_mtf_pte      = pte;
+    cpu->ept.hook_mtf_orig_pfn = hook->orig_pfn;
+
+    enable_monitor_trap_flag();
   } else {
     pte->read_access       = 1;
     pte->write_access      = 1;
@@ -685,6 +697,21 @@ void handle_monitor_trap_flag(vcpu* const cpu) {
     vmx_invept(invept_all_context, {});
   }
 
+  auto& hook_pte       = cpu->ept.hook_mtf_pte;
+  auto const hook_pfn  = cpu->ept.hook_mtf_orig_pfn;
+
+  // restore hook mode
+  if (hook_pte) {
+    hook_pte->read_access       = 1;
+    hook_pte->write_access      = 1;
+    hook_pte->execute_access    = 0;
+    hook_pte->page_frame_number = hook_pfn;
+
+    hook_pte = nullptr;
+
+    vmx_invept(invept_all_context, {});
+  }
+
   disable_monitor_trap_flag();
 }
 
@@ -694,4 +721,3 @@ void handle_ept_misconfiguration(vcpu*) {
 }
 
 } // namespace hv
-

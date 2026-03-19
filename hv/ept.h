@@ -20,6 +20,9 @@ struct vcpu_ept_hook_node {
   // nobody is going to have more than 16,000 GB of physical memory
   uint32_t orig_pfn;
   uint32_t exec_pfn;
+
+  // RIP of the instruction to hook
+  uint64_t target_rip;
 };
 
 // TODO: refactor this to just use an array instead of a linked list
@@ -91,6 +94,10 @@ struct vcpu_ept_data {
   // PTE of the page that we should re-enable memory monitoring on
   ept_pte* mmr_mtf_pte;
   uint8_t  mmr_mtf_mode;
+
+  // PTE of the page that we should re-enable EPT hooking on
+  ept_pte* hook_mtf_pte;
+  uint32_t hook_mtf_orig_pfn;
 };
 
 // identity-map the EPT paging structures
@@ -119,7 +126,8 @@ void split_ept_pde(vcpu_ept_data& ept, ept_pde_2mb* pde_2mb);
 // memory read/written will use the original page while code
 // being executed will use the executable page instead
 bool install_ept_hook(vcpu_ept_data& ept,
-    uint64_t original_page_pfn, uint64_t executable_page_pfn);
+    uint64_t original_page_pfn, uint64_t executable_page_pfn,
+    uint64_t target_rip);
 
 // remove an EPT hook that was installed with install_ept_hook()
 void remove_ept_hook(vcpu_ept_data& ept, uint64_t original_page_pfn);

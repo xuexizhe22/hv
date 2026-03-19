@@ -232,7 +232,8 @@ void split_ept_pde(vcpu_ept_data& ept, ept_pde_2mb* const pde_2mb) {
 // being executed will use the executable page instead
 bool install_ept_hook(vcpu_ept_data& ept,
     uint64_t const original_page_pfn,
-    uint64_t const executable_page_pfn) {
+    uint64_t const executable_page_pfn,
+    uint64_t const target_rip) {
   // we ran out of EPT hooks :(
   if (!ept.hooks.free_list_head)
     return false;
@@ -251,8 +252,9 @@ bool install_ept_hook(vcpu_ept_data& ept,
   ept.hooks.active_list_head = hook_node;
 
   // initialize the hook node
-  hook_node->orig_pfn = static_cast<uint32_t>(original_page_pfn);
-  hook_node->exec_pfn = static_cast<uint32_t>(executable_page_pfn);
+  hook_node->orig_pfn   = static_cast<uint32_t>(original_page_pfn);
+  hook_node->exec_pfn   = static_cast<uint32_t>(executable_page_pfn);
+  hook_node->target_rip = target_rip;
 
   // an instruction fetch to this physical address will now trigger
   // an ept-violation vm-exit where the real "meat" of the ept hook is
