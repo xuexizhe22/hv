@@ -30,7 +30,7 @@ void test(vcpu* const cpu) {
   HV_LOG_INFO("ETHREAD:        %p.", current_guest_ethread());
   HV_LOG_INFO("PID:            %p.", current_guest_pid());
   HV_LOG_INFO("CPL:            %u.", current_guest_cpl());
-  HV_LOG_INFO("EPT USED PAGES: %u / %u.", 
+  HV_LOG_INFO("EPT USED PAGES: %u / %u.",
     static_cast<uint32_t>(cpu->ept.num_used_free_pages),
     static_cast<uint32_t>(ept_free_page_count));
 
@@ -315,10 +315,66 @@ void query_process_cr3(vcpu* const cpu) {
 // install an EPT hook for the CURRENT logical processor ONLY
 void install_ept_hook(vcpu* const cpu) {
   // arguments
-  auto const orig_page_pfn = cpu->ctx->rcx;
-  auto const exec_page_pfn = cpu->ctx->rdx;
+  auto const target_pid    = cpu->ctx->rcx;
+  auto const target_gva    = cpu->ctx->rdx;
+  auto const exec_page_pfn = cpu->ctx->r8;
 
-  cpu->ctx->rax = install_ept_hook(cpu->ept, orig_page_pfn, exec_page_pfn);
+  cpu->ctx->rax = 0;
+
+  // ActiveProcessLinks is right after UniqueProcessId in memory
+  auto const apl_offset = ghv.eprocess_unique_process_id_offset + 8;
+  auto const head = ghv.system_eprocess + apl_offset;
+  auto curr_entry = head;
+
+  cr3 target_cr3;
+  target_cr3.flags = 0;
+
+  // System process
+  if (target_pid == 4) {
+    target_cr3 = ghv.system_cr3;
+  } else {
+    // iterate over every EPROCESS in the APL linked list
+    do {
+      // get the next entry in the linked list
+      if (sizeof(curr_entry) != read_guest_virtual_memory(ghv.system_cr3,
+          curr_entry + offsetof(LIST_ENTRY, Flink), &curr_entry, sizeof(curr_entry)))
+        break;
+
+      // EPROCESS
+      auto const process = curr_entry - apl_offset;
+
+      // EPROCESS::UniqueProcessId
+      uint64_t pid = 0;
+      if (sizeof(pid) != read_guest_virtual_memory(ghv.system_cr3,
+          process + ghv.eprocess_unique_process_id_offset, &pid, sizeof(pid)))
+        break;
+
+      // we found the target process
+      if (target_pid == pid) {
+        // EPROCESS::DirectoryTableBase
+        if (sizeof(target_cr3.flags) != read_guest_virtual_memory(ghv.system_cr3,
+            process + ghv.kprocess_directory_table_base_offset, &target_cr3.flags, sizeof(target_cr3.flags)))
+          break;
+
+        break;
+      }
+    } while (curr_entry != head);
+  }
+
+  if (target_cr3.flags == 0) {
+    skip_instruction();
+    return;
+  }
+
+  auto const orig_page_gpa = gva2gpa(target_cr3, reinterpret_cast<void*>(target_gva));
+  if (orig_page_gpa == 0) {
+    skip_instruction();
+    return;
+  }
+
+  auto const orig_page_pfn = orig_page_gpa >> 12;
+
+  cpu->ctx->rax = install_ept_hook(cpu->ept, orig_page_pfn, exec_page_pfn, target_gva);
 
   skip_instruction();
 }
@@ -599,4 +655,3 @@ void remove_all_mmrs(vcpu* const cpu) {
 }
 
 } // namespace hv::hc
-

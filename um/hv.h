@@ -98,7 +98,7 @@ size_t write_virt_mem(uint64_t cr3, void* dst, void const* src, size_t size);
 uint64_t query_process_cr3(uint64_t pid);
 
 // install an EPT hook for the CURRENT logical processor ONLY
-bool install_ept_hook(uint64_t orig_page_pfn, uint64_t exec_page_pfn);
+bool install_ept_hook(uint64_t target_pid, uint64_t target_gva, uint64_t exec_page_pfn);
 
 // remove a previously installed EPT hook
 void remove_ept_hook(uint64_t orig_page_pfn);
@@ -242,12 +242,13 @@ inline uint64_t query_process_cr3(uint64_t const pid) {
 }
 
 // install an EPT hook for the CURRENT logical processor ONLY
-inline bool install_ept_hook(uint64_t const orig_page_pfn, uint64_t const exec_page_pfn) {
+inline bool install_ept_hook(uint64_t const target_pid, uint64_t const target_gva, uint64_t const exec_page_pfn) {
   hv::hypercall_input input;
   input.code    = hv::hypercall_install_ept_hook;
   input.key     = hv::hypercall_key;
-  input.args[0] = orig_page_pfn;
-  input.args[1] = exec_page_pfn;
+  input.args[0] = target_pid;
+  input.args[1] = target_gva;
+  input.args[2] = exec_page_pfn;
   return hv::vmx_vmcall(input);
 }
 
